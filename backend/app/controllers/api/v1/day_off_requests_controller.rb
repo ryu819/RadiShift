@@ -68,19 +68,16 @@ module Api
             }, status: :conflict
           end
 
-          if day_off_request_update_params[:request_status] == "approved"
+          @day_off_request.assign_attributes(day_off_request_update_params)
+
+          if @day_off_request.approved?
             lock_day_off_type!(@day_off_request) unless @day_off_request.is_return?
 
             error_message = day_off_request_approval_error_message
-
-            if error_message
-              return render json: {
-                message: error_message
-              }, status: :unprocessable_content
-            end
+            return render json: { message: error_message }, status: :unprocessable_content if error_message
           end
 
-          @day_off_request.update!(day_off_request_update_params)
+          @day_off_request.save!
 
           apply_day_off_assignment!(@day_off_request) if @day_off_request.approved?
 

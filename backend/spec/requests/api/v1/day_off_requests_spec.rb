@@ -400,6 +400,23 @@ RSpec.describe "Api::V1::DayOffRequests", type: :request do
       end
     end
 
+    context "過去日の通常申請を数値のステータスで approved にした時" do
+      subject do
+        put(api_v1_day_off_request_path(day_off_request), params: { day_off_request: { request_status: DayOffRequest.request_statuses[:approved] } },
+                                                          headers: { "Authorization": token }, as: :json)
+      end
+
+      let(:schedule_day_date) { Date.current.yesterday }
+      let!(:day_off_slot) { create(:day_off_slot, schedule_day: schedule_day, day_off_type: day_off_type, max_slots: 2) }
+
+      it "承認せず、休み割当を作成しない" do
+        expect { subject }.not_to change { DayOffAssignment.count }
+        expect(JSON.parse(response.body)["message"]).to eq("今日以前の日付の申請は承認できません。")
+        expect(day_off_request.reload).to be_pending
+        expect(response).to have_http_status(:unprocessable_content)
+      end
+    end
+
     context "今日の申請を rejected にした時" do
       let(:schedule_day_date) { Date.current }
       let(:params) { { day_off_request: { request_status: "rejected" } } }
@@ -497,6 +514,23 @@ RSpec.describe "Api::V1::DayOffRequests", type: :request do
         res = JSON.parse(response.body)
         expect(DayOffAssignment.count).to eq(day_off_assignment_count)
         expect(res["message"]).to eq("休み枠に空きがないため、承認できません。")
+        expect(day_off_request.reload).to be_pending
+        expect(response).to have_http_status(:unprocessable_content)
+      end
+    end
+
+    context "休み枠が満枠の通常申請を数値のステータスで approved にした時" do
+      subject do
+        put(api_v1_day_off_request_path(day_off_request), params: { day_off_request: { request_status: DayOffRequest.request_statuses[:approved] } },
+                                                          headers: { "Authorization": token }, as: :json)
+      end
+
+      let!(:day_off_slot) { create(:day_off_slot, schedule_day: schedule_day, day_off_type: day_off_type, max_slots: 1) }
+      let!(:day_off_assignment) { create(:day_off_assignment, schedule_day: schedule_day, day_off_type: day_off_type) }
+
+      it "承認せず、休み割当を作成しない" do
+        expect { subject }.not_to change { DayOffAssignment.count }
+        expect(JSON.parse(response.body)["message"]).to eq("休み枠に空きがないため、承認できません。")
         expect(day_off_request.reload).to be_pending
         expect(response).to have_http_status(:unprocessable_content)
       end
@@ -626,6 +660,27 @@ RSpec.describe "Api::V1::DayOffRequests", type: :request do
         res = JSON.parse(response.body)
         expect(res["message"]).to eq("返上対象の休み割当が存在しないため承認できません。")
         expect(day_off_request.reload).to be_pending
+        expect(response).to have_http_status(:unprocessable_content)
+      end
+    end
+
+    context "管理者が設定した休み割当の返上申請を数値のステータスで approved にした時" do
+      subject do
+        put(api_v1_day_off_request_path(day_off_request), params: { day_off_request: { request_status: DayOffRequest.request_statuses[:approved] } },
+                                                          headers: { "Authorization": token }, as: :json)
+      end
+
+      let(:day_off_request) do
+        create(:day_off_request, facility: user.facility, user: target_user, schedule_day: schedule_day, day_off_type: day_off_type, request_status: :pending,
+                                 is_return: true)
+      end
+      let!(:day_off_assignment) { create(:day_off_assignment, schedule_day: schedule_day, user: target_user, day_off_type: day_off_type) }
+
+      it "承認せず、休み割当も削除しない" do
+        expect { subject }.not_to change { DayOffAssignment.count }
+        expect(JSON.parse(response.body)["message"]).to eq("管理者が設定した休み割当は返上できないため承認できません。")
+        expect(day_off_request.reload).to be_pending
+        expect(day_off_assignment.reload).to be_present
         expect(response).to have_http_status(:unprocessable_content)
       end
     end
