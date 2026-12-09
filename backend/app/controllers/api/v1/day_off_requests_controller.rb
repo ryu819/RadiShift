@@ -163,7 +163,7 @@ module Api
       end
 
       def lock_day_off_type!(day_off_request)
-        day_off_request.day_off_type.lock!
+        day_off_request.day_off_type = DayOffType.lock.find(day_off_request.day_off_type_id)
       end
 
       def create_day_off_request!(day_off_request)
