@@ -17,7 +17,7 @@ RSpec.describe "Api::V1::DayOffRequests 残り1枠への同時の承認", type: 
 
   before { create(:day_off_slot, schedule_day: schedule_day, day_off_type: day_off_type, max_slots: 1) }
 
-  after { delete_created_records }
+  after { delete_created_records unless @request_thread&.alive? }
 
   context "ほかの処理が最後の1枠を確定させる途中に、自動承認の申請が来た時" do
     it "満枠で422になり、休み割当は1件のままで、申請は作られない" do
@@ -62,16 +62,19 @@ RSpec.describe "Api::V1::DayOffRequests 残り1枠への同時の承認", type: 
   end
 
   def send_while_last_slot_is_being_taken(request)
-    thread = nil
-    DayOffType.transaction do
-      DayOffType.lock.find(day_off_type.id)
-      create(:day_off_assignment, schedule_day: schedule_day, day_off_type: day_off_type, user: first_user)
-      thread = Thread.new { send_request(request) }
-      wait_until_day_off_type_lock_is_waited
+    begin
+      DayOffType.transaction do
+        DayOffType.lock.find(day_off_type.id)
+        create(:day_off_assignment, schedule_day: schedule_day, day_off_type: day_off_type, user: first_user)
+        @request_thread = Thread.new { send_request(request) }
+        wait_until_day_off_type_lock_is_waited
+      end
+    ensure
+      @request_thread&.join(innodb_lock_wait_timeout + 10)
     end
-    thread.value
-  ensure
-    thread&.join(innodb_lock_wait_timeout + 10)
+    raise "後の処理が、時間内に終わらなかった" if @request_thread.alive?
+
+    @request_thread.value
   end
 
   def send_request(request)
