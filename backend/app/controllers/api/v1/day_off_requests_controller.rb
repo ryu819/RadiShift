@@ -3,6 +3,26 @@
 module Api
   module V1
     class DayOffRequestsController < ApplicationController
+      CREATE_ERROR_MESSAGES = {
+        past_date: "今日以前の日付には申請できません。",
+        inactive_day_off_type: "この休みパターンは現在利用できません。",
+        already_assigned: "すでに休みが割り当てられているため申請できません。",
+        return_assignment_missing: "返上対象の休み割当が存在しません。",
+        return_assignment_not_from_request: "管理者が設定した休み割当は返上できません。",
+        slot_not_set: "休み枠が設定されていないため、申請できません。",
+        slot_full: "休み枠に空きがないため、申請できません。"
+      }.freeze
+
+      APPROVAL_ERROR_MESSAGES = {
+        past_date: "今日以前の日付の申請は承認できません。",
+        inactive_day_off_type: "この休みパターンは現在利用できないため承認できません。",
+        already_assigned: "すでに休みが割り当てられているため承認できません。",
+        return_assignment_missing: "返上対象の休み割当が存在しないため承認できません。",
+        return_assignment_not_from_request: "管理者が設定した休み割当は返上できないため承認できません。",
+        slot_not_set: "休み枠が設定されていないため、承認できません。",
+        slot_full: "休み枠に空きがないため、承認できません。"
+      }.freeze
+
       before_action :require_admin!, only: [:update]
       before_action :set_day_off_request_for_update, only: [:update]
       before_action :set_day_off_request_for_destroy, only: [:destroy]
@@ -46,12 +66,13 @@ module Api
           }, status: :unprocessable_content
         end
 
-        error_message = DayOffRequest.transaction do
+        error = past_date_error(day_off_request)
+        error ||= DayOffRequest.transaction do
           create_day_off_request!(day_off_request)
         end
 
-        if error_message
-          return render json: { message: error_message },
+        if error
+          return render json: { message: CREATE_ERROR_MESSAGES[error] },
                         status: :unprocessable_content
         end
 
@@ -71,10 +92,10 @@ module Api
           @day_off_request.assign_attributes(day_off_request_update_params)
 
           if @day_off_request.approved?
-            lock_day_off_type!(@day_off_request) unless @day_off_request.is_return?
+            lock_day_off_type!(@day_off_request)
 
-            error_message = day_off_request_approval_error_message
-            return render json: { message: error_message }, status: :unprocessable_content if error_message
+            error = past_date_error(@day_off_request) || day_off_request_error(@day_off_request)
+            return render json: { message: APPROVAL_ERROR_MESSAGES[error] }, status: :unprocessable_content if error
           end
 
           @day_off_request.save!
@@ -160,21 +181,16 @@ module Api
       end
 
       def lock_day_off_type!(day_off_request)
+        return if day_off_request.is_return?
+
         day_off_request.day_off_type = DayOffType.lock.find(day_off_request.day_off_type_id)
       end
 
       def create_day_off_request!(day_off_request)
-        date_error =
-          day_off_request_date_error_message(day_off_request)
+        lock_day_off_type!(day_off_request)
 
-        return date_error if date_error
-
-        lock_day_off_type!(day_off_request) unless day_off_request.is_return?
-
-        error_message =
-          day_off_request_creation_error_message(day_off_request)
-
-        return error_message if error_message
+        error = day_off_request_error(day_off_request)
+        return error if error
 
         day_off_request.save!
 
@@ -186,61 +202,32 @@ module Api
         nil
       end
 
-      def day_off_request_date_error_message(day_off_request)
-        return if day_off_request.schedule_day.date > Date.current
-
-        "今日以前の日付には申請できません。"
+      def past_date_error(day_off_request)
+        :past_date if day_off_request.schedule_day.date <= Date.current
       end
 
-      def day_off_request_creation_error_message(day_off_request)
-        inactive_error =
-          inactive_day_off_type_error_message(day_off_request)
+      def day_off_request_error(day_off_request)
+        return return_assignment_error(day_off_request) if day_off_request.is_return?
+        return :inactive_day_off_type unless day_off_request.day_off_type.is_active?
+        return :already_assigned if find_day_off_assignment(day_off_request)
 
-        return inactive_error if inactive_error
-
-        assignment_error =
-          day_off_assignment_error_message(day_off_request)
-
-        return assignment_error if assignment_error
-
-        slot_error = day_off_slot_error_message(day_off_request)
-        return unless slot_error
-
-        "#{slot_error}申請できません。"
+        day_off_slot_error(day_off_request)
       end
 
-      def inactive_day_off_type_error_message(day_off_request)
-        return if day_off_request.is_return?
-        return if day_off_request.day_off_type.is_active?
-
-        "この休みパターンは現在利用できません。"
-      end
-
-      def day_off_assignment_error_message(day_off_request)
+      def return_assignment_error(day_off_request)
         day_off_assignment = find_day_off_assignment(day_off_request)
+        return :return_assignment_missing unless day_off_assignment
 
-        if day_off_request.is_return?
-          return "返上対象の休み割当が存在しません。" unless day_off_assignment
-
-          return "管理者が設定した休み割当は返上できません。" unless day_off_assignment.created_from_request?
-
-          return
-        end
-
-        return unless day_off_assignment
-
-        "すでに休みが割り当てられているため申請できません。"
+        :return_assignment_not_from_request unless day_off_assignment.created_from_request?
       end
 
-      def day_off_slot_error_message(day_off_request)
-        return nil if day_off_request.is_return?
-
+      def day_off_slot_error(day_off_request)
         day_off_slot = find_day_off_slot(day_off_request)
 
         unless day_off_slot
-          return "休み枠が設定されていないため、" if day_off_request.day_off_type.uses_slot?
+          return :slot_not_set if day_off_request.day_off_type.uses_slot?
 
-          return nil
+          return
         end
 
         assigned_count =
@@ -249,9 +236,7 @@ module Api
             day_off_type_id: day_off_request.day_off_type_id
           ).count
 
-        return "休み枠に空きがないため、" if assigned_count >= day_off_slot.max_slots
-
-        nil
+        :slot_full if assigned_count >= day_off_slot.max_slots
       end
 
       def find_day_off_slot(day_off_request)
@@ -315,30 +300,6 @@ module Api
         return "申請は否認されました。" if day_off_request.rejected?
 
         "承認待ちとして申請されました。"
-      end
-
-      def day_off_request_approval_error_message
-        return "今日以前の日付の申請は承認できません。" if @day_off_request.schedule_day.date <= Date.current
-
-        if @day_off_request.is_return?
-          day_off_assignment = find_day_off_assignment(@day_off_request)
-
-          return "返上対象の休み割当が存在しないため承認できません。" unless day_off_assignment
-
-          return "管理者が設定した休み割当は返上できないため承認できません。" unless day_off_assignment.created_from_request?
-
-          return
-        end
-
-        return "この休みパターンは現在利用できないため承認できません。" unless @day_off_request.day_off_type.is_active?
-
-        return "すでに休みが割り当てられているため承認できません。" if find_day_off_assignment(@day_off_request)
-
-        error_message = day_off_slot_error_message(@day_off_request)
-
-        return unless error_message
-
-        "#{error_message}承認できません。"
       end
     end
   end
