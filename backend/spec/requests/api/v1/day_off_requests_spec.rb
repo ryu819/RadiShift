@@ -257,6 +257,62 @@ RSpec.describe "Api::V1::DayOffRequests", type: :request do
       end
     end
 
+    context "管理者が設定した休み割当を返上申請する時" do
+      let(:params) { { day_off_request: { schedule_day_id: schedule_day.id, day_off_type_id: day_off_type.id, is_return: true } } }
+      let!(:day_off_assignment) { create(:day_off_assignment, schedule_day: schedule_day, user: user, day_off_type: day_off_type) }
+
+      it "返上申請を作成せず、unprocessable_content エラーを返す" do
+        expect { subject }.not_to change { DayOffRequest.count }
+        expect(JSON.parse(response.body)["message"]).to eq("管理者が設定した休み割当は返上できません。")
+        expect(day_off_assignment.reload).to be_present
+        expect(response).to have_http_status(:unprocessable_content)
+      end
+    end
+
+    context "過去日に無効化された休みパターンで通常申請する時" do
+      let(:schedule_day_date) { Date.current.yesterday }
+      let(:day_off_type) { create(:day_off_type, facility: user.facility, uses_slot: true, is_active: false) }
+
+      it "日付のエラーを先に返す" do
+        expect { subject }.not_to change { DayOffRequest.count }
+        expect(JSON.parse(response.body)["message"]).to eq("今日以前の日付には申請できません。")
+        expect(response).to have_http_status(:unprocessable_content)
+      end
+    end
+
+    context "無効化された休みパターンで、すでに同じ休み割当がある時" do
+      let(:day_off_type) { create(:day_off_type, facility: user.facility, uses_slot: true, is_active: false) }
+      let!(:day_off_assignment) { create(:day_off_assignment, schedule_day: schedule_day, user: user, day_off_type: day_off_type) }
+
+      it "休みパターンのエラーを先に返す" do
+        expect { subject }.not_to change { DayOffRequest.count }
+        expect(JSON.parse(response.body)["message"]).to eq("この休みパターンは現在利用できません。")
+        expect(response).to have_http_status(:unprocessable_content)
+      end
+    end
+
+    context "すでに同じ休み割当があり、休み枠も満枠の時" do
+      let!(:day_off_slot) { create(:day_off_slot, schedule_day: schedule_day, day_off_type: day_off_type, max_slots: 1) }
+      let!(:day_off_assignment) { create(:day_off_assignment, schedule_day: schedule_day, user: user, day_off_type: day_off_type) }
+
+      it "休み割当のエラーを先に返す" do
+        expect { subject }.not_to change { DayOffRequest.count }
+        expect(JSON.parse(response.body)["message"]).to eq("すでに休みが割り当てられているため申請できません。")
+        expect(response).to have_http_status(:unprocessable_content)
+      end
+    end
+
+    context "過去日に、返上対象の休み割当がない返上申請をする時" do
+      let(:schedule_day_date) { Date.current.yesterday }
+      let(:params) { { day_off_request: { schedule_day_id: schedule_day.id, day_off_type_id: day_off_type.id, is_return: true } } }
+
+      it "日付のエラーを先に返す" do
+        expect { subject }.not_to change { DayOffRequest.count }
+        expect(JSON.parse(response.body)["message"]).to eq("今日以前の日付には申請できません。")
+        expect(response).to have_http_status(:unprocessable_content)
+      end
+    end
+
     context "別施設の対象日を指定した時" do
       let(:other_schedule_month) { create(:schedule_month, facility: create(:facility), year: 2026, month: 6) }
       let(:schedule_day) { create(:schedule_day, schedule_month: other_schedule_month, date: Date.new(2026, 6, 20)) }
@@ -681,6 +737,57 @@ RSpec.describe "Api::V1::DayOffRequests", type: :request do
         expect(JSON.parse(response.body)["message"]).to eq("管理者が設定した休み割当は返上できないため承認できません。")
         expect(day_off_request.reload).to be_pending
         expect(day_off_assignment.reload).to be_present
+        expect(response).to have_http_status(:unprocessable_content)
+      end
+    end
+
+    context "過去日の無効化された休みパターンの通常申請を approved にした時" do
+      let(:schedule_day_date) { Date.current.yesterday }
+      let(:day_off_type) { create(:day_off_type, facility: user.facility, uses_slot: true, is_active: false) }
+
+      it "日付のエラーを先に返す" do
+        expect { subject }.not_to change { DayOffAssignment.count }
+        expect(JSON.parse(response.body)["message"]).to eq("今日以前の日付の申請は承認できません。")
+        expect(day_off_request.reload).to be_pending
+        expect(response).to have_http_status(:unprocessable_content)
+      end
+    end
+
+    context "無効化された休みパターンで、すでに休み割当がある通常申請を approved にした時" do
+      let(:day_off_type) { create(:day_off_type, facility: user.facility, uses_slot: true, is_active: false) }
+      let!(:day_off_assignment) { create(:day_off_assignment, schedule_day: schedule_day, user: target_user, day_off_type: day_off_type) }
+
+      it "休みパターンのエラーを先に返す" do
+        expect { subject }.not_to change { DayOffAssignment.count }
+        expect(JSON.parse(response.body)["message"]).to eq("この休みパターンは現在利用できないため承認できません。")
+        expect(day_off_request.reload).to be_pending
+        expect(response).to have_http_status(:unprocessable_content)
+      end
+    end
+
+    context "すでに休み割当があり、休み枠も満枠の通常申請を approved にした時" do
+      let!(:day_off_slot) { create(:day_off_slot, schedule_day: schedule_day, day_off_type: day_off_type, max_slots: 1) }
+      let!(:day_off_assignment) { create(:day_off_assignment, schedule_day: schedule_day, user: target_user, day_off_type: day_off_type) }
+
+      it "休み割当のエラーを先に返す" do
+        expect { subject }.not_to change { DayOffAssignment.count }
+        expect(JSON.parse(response.body)["message"]).to eq("すでに休みが割り当てられているため承認できません。")
+        expect(day_off_request.reload).to be_pending
+        expect(response).to have_http_status(:unprocessable_content)
+      end
+    end
+
+    context "過去日の、返上対象の休み割当がない返上申請を approved にした時" do
+      let(:schedule_day_date) { Date.current.yesterday }
+      let(:day_off_request) do
+        create(:day_off_request, facility: user.facility, user: target_user, schedule_day: schedule_day, day_off_type: day_off_type, request_status: :pending,
+                                 is_return: true)
+      end
+
+      it "日付のエラーを先に返す" do
+        expect { subject }.not_to change { DayOffAssignment.count }
+        expect(JSON.parse(response.body)["message"]).to eq("今日以前の日付の申請は承認できません。")
+        expect(day_off_request.reload).to be_pending
         expect(response).to have_http_status(:unprocessable_content)
       end
     end
