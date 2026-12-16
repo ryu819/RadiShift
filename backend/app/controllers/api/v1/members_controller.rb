@@ -4,7 +4,7 @@ module Api
   module V1
     class MembersController < ApplicationController
       before_action :require_admin!, only: [:update, :destroy, :add_admin, :remove_admin, :reorder]
-      before_action :set_member, only: [:update, :destroy, :add_admin, :remove_admin]
+      before_action :set_member, only: [:destroy, :add_admin, :remove_admin]
 
       def index
         members = current_user.facility
@@ -21,11 +21,25 @@ module Api
       end
 
       def update
-        if @member.update(member_params)
+        set_member
+        facility_id = @member.facility_id
+        updated = false
+        Facility.transaction do
+          Facility.lock.find(facility_id)
+          @member.with_lock do
+            raise ActiveRecord::RecordNotFound unless @member.facility_id == facility_id && !@member.is_deleted?
+
+            updated = @member.update(member_params)
+          end
+        end
+
+        if updated
           render json: { message: "ユーザー情報を更新しました。" }, status: :ok
         else
           render json: { message: "ユーザー情報の更新に失敗しました。", errors: @member.errors.to_hash(true) }, status: :unprocessable_content
         end
+      rescue ActiveRecord::RecordNotFound
+        render json: { errors: { rules_text: ["対象の職員が見つかりません"] } }, status: :not_found
       end
 
       def destroy

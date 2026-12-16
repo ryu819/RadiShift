@@ -1,5 +1,6 @@
 "use server";
 
+import camelcaseKeys from "camelcase-keys";
 import { updateTag } from "next/cache";
 import { redirect } from "next/navigation";
 import snakecaseKeys from "snakecase-keys";
@@ -16,8 +17,7 @@ export type ActionState = {
   };
 };
 
-type updateMemberRulesResponse = {
-  message: string;
+type UpdateMemberRulesResponse = {
   errors?: {
     rulesText?: string[];
   };
@@ -59,7 +59,9 @@ export async function updateMemberRulesForm(
       return { success: false };
     }
 
-    const data: updateMemberRulesResponse = await res.json();
+    const data: UpdateMemberRulesResponse = camelcaseKeys(await res.json(), {
+      deep: true,
+    });
 
     if (isClientError(res.status)) {
       return {

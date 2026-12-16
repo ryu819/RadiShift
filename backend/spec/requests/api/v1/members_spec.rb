@@ -63,6 +63,30 @@ RSpec.describe "Api::V1::Members", type: :request do
         expect(response).to have_http_status(:ok)
       end
 
+      it "所属を解除された職員の更新を拒否する" do
+        member.update!(rules_text: nil)
+        allow(Facility).to receive(:lock).and_wrap_original do |lock|
+          member.update!(facility: nil, display_order: nil)
+          lock.call
+        end
+
+        subject
+
+        res = JSON.parse(response.body)
+        expect(res["errors"]["rules_text"]).to eq(["対象の職員が見つかりません"])
+        expect(response).to have_http_status(:not_found)
+        expect(member.reload.rules_text).to be_nil
+      end
+
+      it "対象施設が見つからない場合に更新を拒否する" do
+        allow(Facility).to receive(:lock).and_return(Facility.none)
+
+        expect { subject }.not_to change { member.reload.rules_text }
+        res = JSON.parse(response.body)
+        expect(res["errors"]["rules_text"]).to eq(["対象の職員が見つかりません"])
+        expect(response).to have_http_status(:not_found)
+      end
+
       context "permitしていない項目を送る時" do
         let(:params) { { user: { rules_text: "変更後の個別ルール", is_admin: true, facility_id: nil } } }
 
@@ -107,6 +131,8 @@ RSpec.describe "Api::V1::Members", type: :request do
 
       it "not_found エラーが返る" do
         subject
+        res = JSON.parse(response.body)
+        expect(res["errors"]["rules_text"]).to eq(["対象の職員が見つかりません"])
         expect(response).to have_http_status(:not_found)
       end
     end
