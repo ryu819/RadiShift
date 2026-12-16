@@ -48,11 +48,12 @@ module Api
 
       def destroy
         current_facility.with_lock do
-          current_facility.users.find_each do |user|
+          current_facility.users.with_attached_avatar_image.find_each do |user|
             user.update!(
               facility: nil,
               display_order: nil,
-              is_admin: false
+              is_admin: false,
+              rules_text: nil
             )
           end
 
@@ -111,7 +112,8 @@ module Api
 
             current_user.update!(
               facility: nil,
-              display_order: nil
+              display_order: nil,
+              rules_text: nil
             )
           end
         end
