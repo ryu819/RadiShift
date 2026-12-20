@@ -5,12 +5,10 @@ module Api
     class DemoSessionsController < ApplicationController
       include DeviseHackFakeSession
 
-      RATE_LIMIT_STORE = ActiveSupport::Cache::MemoryStore.new
+      DEMO_STARTS_LIMIT = 20
+      DEMO_STARTS_PERIOD = 1.hour
 
-      rate_limit to: 30,
-                 within: 1.hour,
-                 by: -> { "all" },
-                 store: RATE_LIMIT_STORE
+      rate_limit to: DEMO_STARTS_LIMIT, within: DEMO_STARTS_PERIOD, only: :create, by: -> { "all" }, store: RateLimitCounter
 
       skip_before_action :authenticate_user!
       skip_before_action :reject_deleted_user!
