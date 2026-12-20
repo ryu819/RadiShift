@@ -7,6 +7,7 @@ RSpec.describe "Api::V1::GoogleSessions", type: :request do
     subject { post(api_v1_google_login_path, params: { credential: credential }) }
 
     let(:credential) { "google-id-token" }
+    let(:login_limit) { 10 }
 
     context "Googleアカウントが連携済みの時" do
       let!(:user) { create(:user, google_sub: "123456789", google_email: "old@gmail.com") }
@@ -28,6 +29,14 @@ RSpec.describe "Api::V1::GoogleSessions", type: :request do
         res = JSON.parse(response.body)
         expect(response).to have_http_status(:ok)
         expect(res["message"]).to eq("ログインしました。")
+      end
+
+      it "パスワードログインが制限中でもGoogleログインできる" do
+        (login_limit + 1).times { post user_session_path, params: { user: { email: user.email, password: "incorrect" } }, as: :json }
+        expect(response).to have_http_status(:too_many_requests)
+        subject
+        expect(response).to have_http_status(:ok)
+        expect(response.headers["Authorization"]).to start_with("Bearer ")
       end
 
       it "JWTがAuthorizationヘッダーに発行される" do

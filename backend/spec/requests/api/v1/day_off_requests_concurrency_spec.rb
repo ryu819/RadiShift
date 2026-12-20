@@ -3,6 +3,7 @@
 require "rails_helper"
 
 RSpec.describe "Api::V1::DayOffRequests 残り1枠への同時の承認", type: :request do
+  include_context "回数制限をテストごとに分ける"
   self.use_transactional_tests = false
 
   let(:facility) { create(:facility) }

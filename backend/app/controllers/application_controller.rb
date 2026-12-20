@@ -8,6 +8,10 @@ class ApplicationController < ActionController::API
   before_action :require_facility!, unless: :devise_controller?
   before_action :configure_permitted_parameters, if: :devise_controller?
 
+  rescue_from RateLimitCounter::Unavailable do
+    render json: { error: "しばらくしてから再度お試しください。" }, status: :service_unavailable
+  end
+
   private
 
   def configure_permitted_parameters
