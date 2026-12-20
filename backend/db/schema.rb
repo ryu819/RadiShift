@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_13_080100) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_18_091100) do
   create_table "active_storage_attachments", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
     t.bigint "blob_id", null: false
     t.datetime "created_at", null: false
@@ -158,6 +158,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_13_080100) do
     t.datetime "updated_at", null: false
     t.index ["facility_id", "name"], name: "index_modality_types_on_facility_id_and_name"
     t.index ["facility_id"], name: "index_modality_types_on_facility_id"
+  end
+
+  create_table "rate_limit_counters", primary_key: "counter_key", id: :string, charset: "utf8mb4", collation: "utf8mb4_0900_bin", force: :cascade do |t|
+    t.integer "hits", null: false
+    t.datetime "expires_at", null: false
+    t.index ["expires_at"], name: "index_rate_limit_counters_on_expires_at"
   end
 
   create_table "schedule_days", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
